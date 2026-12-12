@@ -1,6 +1,9 @@
 ---
-description: Fix Blocker and Major items from review.md
+name: fix-review
+description: Fix Blocker and Major items from review.md as Builder, add regression tests, verify the suite, and hand off for re-review.
 ---
+
+# Fix Review
 
 Act in **Builder Mode** (see `GEMINI.md`).
 

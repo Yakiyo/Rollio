@@ -1,6 +1,9 @@
 ---
-description: Audit a phase and log edge cases to review.md as Validator
+name: review-phase
+description: Audit a phase implementation and tests against plan.md as Validator without editing production code, and log findings to review.md.
 ---
+
+# Review Phase
 
 Act in **Validator Mode** (see `GEMINI.md`). **Do NOT edit production code.**
 

@@ -1,6 +1,9 @@
 ---
-description: Implement a phase from plan.md as Builder
+name: build-phase
+description: Implement a phase from plan.md as Builder, including tests and verification, without marking the phase complete before Validator approval.
 ---
+
+# Build Phase
 
 Act in **Builder Mode** (see `GEMINI.md`).
 

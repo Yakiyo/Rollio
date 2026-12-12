@@ -1,6 +1,9 @@
 ---
-description: Verify fixes in review.md and approve the phase
+name: re-review
+description: Verify fixes in review.md as Validator without editing production code, and approve the phase when zero Blocker and Major items remain.
 ---
+
+# Re-Review
 
 Act in **Validator Mode** (see `GEMINI.md`). **Do NOT edit production code.**
 

@@ -1,11 +1,11 @@
-# Timr — Offline Tuition Attendance Tracker (Implementation Plan)
+# Rollio — Offline Tuition Attendance Tracker (Implementation Plan)
 
 ## Goal & Scope
 
-Build **Timr**, a minimal, 100% offline-first **Android** mobile app using **React Native + Expo (SDK 58, TypeScript, Expo Router)** that lets a private tutor manage multiple tuitions, track attendance locally on-device, handle makeup classes on any date, and know exactly when each tuition's monthly class cycle is complete so it's time to get paid.
+Build **Rollio**, a minimal, 100% offline-first **Android** mobile app using **React Native + Expo (SDK 58, TypeScript, Expo Router)** that lets a private tutor manage multiple tuitions, track attendance locally on-device, handle makeup classes on any date, and know exactly when each tuition's monthly class cycle is complete so it's time to get paid.
 
 ### Core Capabilities (v1 — Strictly Minimal)
-1. **Local-Only Storage (`expo-sqlite`)**: Zero login, zero accounts, zero internet required. All tuitions, schedules, and attendance logs live in an on-device SQLite database (`timr.db`).
+1. **Local-Only Storage (`expo-sqlite`)**: Zero login, zero accounts, zero internet required. All tuitions, schedules, and attendance logs live in an on-device SQLite database (`rollio.db`).
 2. **Tuition & Flexible Weekly Schedule Management**:
    - Add, edit, and delete tuitions (name, accent color, weekly schedule, target classes per cycle).
    - Pick any combination of weekdays (`Sun`–`Sat`).
@@ -47,7 +47,7 @@ flowchart TD
     FGListener --> Hooks
 ```
 
-### SQLite Schema (`timr.db`)
+### SQLite Schema (`rollio.db`)
 
 ```mermaid
 erDiagram
@@ -88,7 +88,7 @@ erDiagram
 - **Local Date Keys (`YYYY-MM-DD`)**: Generated from local `Date` (`getFullYear / getMonth / getDate`), never UTC ISO slicing, avoiding midnight timezone bugs.
 - **Deterministic Notification IDs**: Each scheduled reminder uses ID `tuition:${tuitionId}:${YYYY-MM-DD}` with `SchedulableTriggerInputTypes.DATE`. Marking attendance on a date immediately cancels that single notification without affecting future weeks.
 - **Rolling 14-Day Queue**: Reconciled on app startup/foreground, tuition edits, and attendance changes. Caps chronologically at 56 upcoming reminders.
-- **Lightweight Custom Calendar**: Built directly in React Native (~150 lines) tailored to Timr's visual states (current-cycle attended, past-cycle attended, missed, scheduled weekday dot, today ring).
+- **Lightweight Custom Calendar**: Built directly in React Native (~150 lines) tailored to Rollio's visual states (current-cycle attended, past-cycle attended, missed, scheduled weekday dot, today ring).
 
 ---
 
@@ -133,7 +133,7 @@ src/
 
 ## Implementation Checklist (For Upcoming Sessions)
 
-- [x] **Phase 0 — Project Setup**: Scaffold Expo TypeScript template (`src/app/`), configure Android `app.json` + plugins, install `expo-sqlite`, `expo-notifications`, `expo-task-manager`, `expo-haptics`, `@react-native-community/datetimepicker`, add `PLAN.md`, and initialize Git repo.
+- [x] **Phase 0 — Project Setup**: Scaffold Expo TypeScript template (`src/app/`), configure Android `app.json` + plugins for **Rollio**, install `expo-sqlite`, `expo-notifications`, `expo-task-manager`, `expo-haptics`, `@react-native-community/datetimepicker`, add `PLAN.md`, workspace rule/skills, and initialize Git repo.
 - [ ] **Phase 1 — Domain & Utilities**: Implement `src/types/models.ts`, `src/utils/date.ts`, `src/domain/cycleLogic.ts`, plus Jest unit tests.
 - [ ] **Phase 2 — Local SQLite Layer**: Implement `src/db/database.ts`, `src/db/tuitionRepo.ts`, and `src/db/attendanceRepo.ts`.
 - [ ] **Phase 3 — Local Notifications & Background Actions**: Implement `src/notifications/constants.ts`, `notificationService.ts`, and `backgroundTask.ts` (Android notification channel, `Attended`/`Missed` category actions, 14-day rolling scheduler).

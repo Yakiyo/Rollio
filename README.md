@@ -1,4 +1,4 @@
-# Timr
+# Rollio
 
 Offline-first Android mobile app (React Native + Expo) for tracking private tuition attendance, class-count monthly cycles, makeup classes via calendar, and post-class actionable reminder notifications.
 

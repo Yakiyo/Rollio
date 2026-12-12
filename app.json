@@ -1,14 +1,14 @@
 {
   "expo": {
-    "name": "Timr",
-    "slug": "timr",
+    "name": "Rollio",
+    "slug": "rollio",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
-    "scheme": "timr",
+    "scheme": "rollio",
     "userInterfaceStyle": "automatic",
     "android": {
-      "package": "com.timr.app",
+      "package": "com.rollio.app",
       "adaptiveIcon": {
         "backgroundColor": "#E6F4FE",
         "foregroundImage": "./assets/images/android-icon-foreground.png",

@@ -1,0 +1,100 @@
+import * as SQLite from 'expo-sqlite';
+
+export const DB_NAME = 'rollio.db';
+
+export const SCHEMA_SQL = `
+PRAGMA foreign_keys = ON;
+
+CREATE TABLE IF NOT EXISTS tuitions (
+  id TEXT PRIMARY KEY NOT NULL,
+  name TEXT NOT NULL,
+  color TEXT NOT NULL,
+  target_classes INTEGER NOT NULL,
+  current_cycle INTEGER NOT NULL DEFAULT 1,
+  schedule_mode TEXT NOT NULL CHECK (schedule_mode IN ('uniform', 'custom')),
+  uniform_end_time TEXT,
+  reminder_enabled INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS tuition_schedules (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  tuition_id TEXT NOT NULL REFERENCES tuitions(id) ON DELETE CASCADE,
+  day_of_week INTEGER NOT NULL CHECK (day_of_week BETWEEN 0 AND 6),
+  end_time TEXT NOT NULL,
+  UNIQUE(tuition_id, day_of_week)
+);
+
+CREATE TABLE IF NOT EXISTS attendance_records (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  tuition_id TEXT NOT NULL REFERENCES tuitions(id) ON DELETE CASCADE,
+  cycle_number INTEGER NOT NULL,
+  date TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('attended', 'missed')),
+  completed_at TEXT,
+  source TEXT NOT NULL CHECK (source IN ('quick_button', 'notification', 'calendar')),
+  UNIQUE(tuition_id, date)
+);
+
+CREATE INDEX IF NOT EXISTS idx_tuition_schedules_tuition
+  ON tuition_schedules(tuition_id);
+
+CREATE INDEX IF NOT EXISTS idx_attendance_tuition_cycle
+  ON attendance_records(tuition_id, cycle_number);
+
+CREATE INDEX IF NOT EXISTS idx_attendance_tuition_date
+  ON attendance_records(tuition_id, date);
+`;
+
+export type DatabaseConnection = Pick<
+  SQLite.SQLiteDatabase,
+  'execAsync' | 'runAsync' | 'getFirstAsync' | 'getAllAsync' | 'withExclusiveTransactionAsync'
+>;
+
+let dbPromise: Promise<DatabaseConnection> | null = null;
+let testDbOverride: DatabaseConnection | null = null;
+
+/**
+ * Runs idempotent schema setup and enables foreign key enforcement.
+ */
+export async function migrateDatabase(db: DatabaseConnection): Promise<void> {
+  await db.execAsync(SCHEMA_SQL);
+}
+
+/**
+ * Returns the singleton SQLite database connection, initializing and migrating
+ * on first access. Safe for concurrent calls from UI and headless background tasks.
+ */
+export async function getDatabase(): Promise<DatabaseConnection> {
+  if (testDbOverride) {
+    return testDbOverride;
+  }
+
+  if (!dbPromise) {
+    dbPromise = (async () => {
+      const db = await SQLite.openDatabaseAsync(DB_NAME);
+      await migrateDatabase(db);
+      return db;
+    })().catch((error) => {
+      dbPromise = null;
+      throw error;
+    });
+  }
+
+  return dbPromise;
+}
+
+/**
+ * Explicitly initializes the database on app startup.
+ */
+export async function initDatabase(): Promise<DatabaseConnection> {
+  return getDatabase();
+}
+
+/**
+ * Injects an in-memory or mock database connection for Jest tests.
+ */
+export function setDatabaseForTesting(db: DatabaseConnection | null): void {
+  testDbOverride = db;
+  dbPromise = null;
+}

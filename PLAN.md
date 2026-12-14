@@ -136,7 +136,7 @@ src/
 - [x] **Phase 0 — Project Setup**: Scaffold Expo TypeScript template (`src/app/`), configure Android `app.json` + plugins for **Rollio**, install `expo-sqlite`, `expo-notifications`, `expo-task-manager`, `expo-haptics`, `@react-native-community/datetimepicker`, add `PLAN.md`, workspace rule/skills, and initialize Git repo.
 - [x] **Phase 1 — Domain & Utilities**: Implement `src/types/models.ts`, `src/utils/date.ts`, `src/domain/cycleLogic.ts`, plus Jest unit tests.
 - [x] **Phase 2 — Local SQLite Layer**: Implement `src/db/database.ts`, `src/db/tuitionRepo.ts`, and `src/db/attendanceRepo.ts`.
-- [ ] **Phase 3 — Local Notifications & Background Actions**: Implement `src/notifications/constants.ts`, `notificationService.ts`, and `backgroundTask.ts` (Android notification channel, `Attended`/`Missed` category actions, 14-day rolling scheduler).
+- [x] **Phase 3 — Local Notifications & Background Actions**: Implement `src/notifications/constants.ts`, `notificationService.ts`, and `backgroundTask.ts` (Android notification channel, `Attended`/`Missed` category actions, 14-day rolling scheduler).
 - [ ] **Phase 4 — UI & Screens**: Implement `src/theme/colors.ts`, `TuitionCard`, `WeekdaySchedulePicker`, `AttendanceCalendar`, `src/app/_layout.tsx`, `src/app/index.tsx`, `src/app/tuition/form.tsx`, and `src/app/tuition/[id].tsx`.
 - [ ] **Phase 5 — Verification**: Run `npx tsc --noEmit`, unit tests, and manual verification on an Android device/emulator (including actionable notifications in a Development Build).
 

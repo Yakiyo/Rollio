@@ -510,4 +510,46 @@ describe('notificationService & backgroundTask', () => {
     await undoAttendance(marked);
     expect(await getAttendanceForDate(tuition.id, '2026-12-14')).toBeNull();
   });
+
+  test('background task reads the raw native payload sent while the app is closed', async () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    require('@/notifications/backgroundTask');
+    const tuition = await createTuition({
+      name: 'Biology',
+      color: '#2563EB',
+      targetClasses: 8,
+      scheduleMode: 'uniform',
+      uniformEndTime: '16:00',
+      reminderEnabled: true,
+      schedules: [{ dayOfWeek: 1, endTime: '16:00' }],
+    });
+    const rawResponse = (dataString: string) => ({
+      data: {
+        actionIdentifier: ACTION_MARK_ATTENDED,
+        notification: {
+          request: {
+            identifier: `tuition:${tuition.id}:2026-12-14`,
+            // Android's serializer sends dataString and no data on this path.
+            content: { title: 'Biology', dataString },
+          },
+        },
+      },
+    });
+    const run = registeredTasks.get(BACKGROUND_NOTIFICATION_TASK)!;
+
+    await run(rawResponse('not json'));
+    expect(await getAttendanceForDate(tuition.id, '2026-12-14')).toBeNull();
+
+    await run(
+      rawResponse(
+        JSON.stringify({
+          tuitionId: tuition.id,
+          tuitionName: 'Biology',
+          date: '2026-12-14',
+          scheduledEndTime: '16:00',
+        })
+      )
+    );
+    expect((await getAttendanceForDate(tuition.id, '2026-12-14'))?.status).toBe('attended');
+  });
 });

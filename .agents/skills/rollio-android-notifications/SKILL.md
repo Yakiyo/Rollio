@@ -28,7 +28,8 @@ Follow these rules when working on `src/notifications/` or notification triggers
 
 ## Android Background Task Rules
 
-- Register `TaskManager.defineTask(BACKGROUND_NOTIFICATION_TASK, ...)` and `Notifications.registerTaskAsync(BACKGROUND_NOTIFICATION_TASK)` at **module top level** in `src/notifications/backgroundTask.ts`, imported once in `src/app/_layout.tsx`.
+- Register `TaskManager.defineTask(BACKGROUND_NOTIFICATION_TASK, ...)` and `Notifications.registerTaskAsync(BACKGROUND_NOTIFICATION_TASK)` at **module top level** in `src/notifications/backgroundTask.ts`, imported once in `index.ts` before `expo-router/entry` (route files load lazily, so `_layout.tsx` never runs headlessly).
+- The headless task receives the raw native payload: reminder data is a JSON string in `content.dataString`, not `content.data`.
 - Background handler must only call pure logic and `src/db/*` + `expo-notifications` (no React state or UI components).
 - Remind the user when testing: interactive action buttons and headless tasks require an **Expo Development Build** (`eas build --profile development` or `npx expo run:android`), not Expo Go.
 

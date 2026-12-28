@@ -107,6 +107,26 @@ export function parseNotificationData(data: unknown): ReminderNotificationData |
   };
 }
 
+/**
+ * Reads reminder data from notification content. Expo's listeners expose it as
+ * `data`, but Android's headless task receives the unmapped native payload,
+ * where the same data is a JSON string in `dataString`.
+ */
+function parseNotificationContent(content: object): ReminderNotificationData | null {
+  const { data, dataString } = content as { data?: unknown; dataString?: unknown };
+  if (data !== undefined && data !== null) {
+    return parseNotificationData(data);
+  }
+  if (typeof dataString !== 'string') {
+    return null;
+  }
+  try {
+    return parseNotificationData(JSON.parse(dataString));
+  } catch {
+    return null;
+  }
+}
+
 function getScheduledTriggerTimestamp(trigger: Notifications.NotificationTrigger | null): number | null {
   if (!trigger || typeof trigger !== 'object') {
     return null;
@@ -280,7 +300,7 @@ export async function handleNotificationActionResponse(
     return { handled: false };
   }
 
-  const payload = parseNotificationData(response.notification.request.content.data);
+  const payload = parseNotificationContent(response.notification.request.content);
   if (!payload) {
     return { handled: false };
   }

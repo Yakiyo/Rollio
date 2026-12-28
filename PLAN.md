@@ -99,7 +99,7 @@ Expo Router is configured with `src/app/` as the routes root (`@/*` maps to `./s
 ```text
 src/
 ├── app/
-│   ├── _layout.tsx                 # Root stack, DB init, notification listeners & background task import
+│   ├── _layout.tsx                 # Root stack, DB init & notification listeners
 │   ├── index.tsx                   # Home screen (Scheduled Today + Other Tuitions + Done Today)
 │   └── tuition/
 │       ├── [id].tsx                # Tuition detail, cycle progress, interactive calendar, day action bar
@@ -147,6 +147,8 @@ src/
 - [x] **Phase 3 — Local Notifications & Background Actions**: Implement `src/notifications/constants.ts`, `notificationService.ts`, and `backgroundTask.ts` (Android notification channel, `Attended`/`Missed` category actions, 14-day rolling scheduler).
 - [x] **Phase 4 — UI & Screens**: Implement `src/theme/colors.ts`, `TuitionCard`, `WeekdaySchedulePicker`, `AttendanceCalendar`, `src/app/_layout.tsx`, `src/app/index.tsx`, `src/app/tuition/form.tsx`, and `src/app/tuition/[id].tsx`.
 - [ ] **Phase 5 — Verification**: Run `npx tsc --noEmit`, unit tests, and manual verification on an Android device/emulator (including actionable notifications in a Development Build).
+  - Done: typecheck, lint, unit tests, Android JS bundle, manifest permissions, main flows in a browser.
+  - Remaining: every flow under "Manual Android Flows" on a device or emulator, especially Attended / Missed with the app fully closed, then Validator review.
 
 ---
 

@@ -48,8 +48,63 @@ CREATE INDEX IF NOT EXISTS idx_attendance_tuition_date
 
 export type DatabaseConnection = Pick<
   SQLite.SQLiteDatabase,
-  'execAsync' | 'runAsync' | 'getFirstAsync' | 'getAllAsync' | 'withExclusiveTransactionAsync'
+  | 'execAsync'
+  | 'runAsync'
+  | 'getFirstAsync'
+  | 'getAllAsync'
+  | 'withTransactionAsync'
+  | 'withExclusiveTransactionAsync'
 >;
+
+const isWeb = typeof document !== 'undefined';
+const MAX_BUSY_RETRIES = 5;
+const BUSY_RETRY_DELAY_MS = 60;
+
+let writeQueue: Promise<unknown> = Promise.resolve();
+
+function isBusyError(error: unknown): boolean {
+  return error instanceof Error && /database is locked|SQLITE_BUSY|error code 5\b/i.test(error.message);
+}
+
+/**
+ * Runs a write after every earlier write has settled. expo-sqlite opens a new
+ * connection per exclusive transaction, so overlapping writes would otherwise
+ * fail with SQLITE_BUSY and lose a mark. Busy errors are still retried because
+ * the headless notification task may write from a separate JS runtime.
+ * Do not call this from inside another queued write.
+ */
+export function runWrite<T>(write: () => Promise<T>): Promise<T> {
+  const attempt = async (): Promise<T> => {
+    for (let tries = 0; ; tries += 1) {
+      try {
+        return await write();
+      } catch (error) {
+        if (tries >= MAX_BUSY_RETRIES || !isBusyError(error)) {
+          throw error;
+        }
+        await new Promise((resolve) => setTimeout(resolve, BUSY_RETRY_DELAY_MS * (tries + 1)));
+      }
+    }
+  };
+  const next = writeQueue.then(attempt);
+  writeQueue = next.catch(() => undefined);
+  return next;
+}
+
+/**
+ * Runs a database task inside a queued exclusive transaction on native
+ * platforms, falling back to `withTransactionAsync` on web where exclusive
+ * transactions are not supported by expo-sqlite. The task may be retried after
+ * a rollback, so it must only touch the database.
+ */
+export async function runInTransaction(
+  db: DatabaseConnection,
+  task: (txn: DatabaseConnection) => Promise<void>
+): Promise<void> {
+  await runWrite(() =>
+    isWeb ? db.withTransactionAsync(() => task(db)) : db.withExclusiveTransactionAsync(task)
+  );
+}
 
 let dbPromise: Promise<DatabaseConnection> | null = null;
 let testDbOverride: DatabaseConnection | null = null;
@@ -73,6 +128,10 @@ export async function getDatabase(): Promise<DatabaseConnection> {
   if (!dbPromise) {
     dbPromise = (async () => {
       const db = await SQLite.openDatabaseAsync(DB_NAME);
+      if (!isWeb) {
+        // WAL lets the UI keep reading while a mark is being written.
+        await db.execAsync('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 3000;');
+      }
       await migrateDatabase(db);
       return db;
     })().catch((error) => {

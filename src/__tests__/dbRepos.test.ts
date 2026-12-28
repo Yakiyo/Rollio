@@ -71,6 +71,16 @@ function createInMemoryConnection(): { db: NodeSqliteDatabase; conn: DatabaseCon
       const stmt = db.prepare(source);
       return stmt.all(...(toParams(args) as never[])) as T[];
     },
+    async withTransactionAsync(task) {
+      db.exec('BEGIN');
+      try {
+        await task();
+        db.exec('COMMIT');
+      } catch (error) {
+        db.exec('ROLLBACK');
+        throw error;
+      }
+    },
     async withExclusiveTransactionAsync(task) {
       db.exec('BEGIN IMMEDIATE');
       try {
@@ -284,5 +294,28 @@ describe('SQLite repositories (in-memory SQLite)', () => {
         source: 'quick_button',
       })
     ).rejects.toThrow('not found');
+  });
+  test('concurrent marks on different tuitions are all saved', async () => {
+    const a = await createTuition(makeDraft({ name: 'A' }));
+    const b = await createTuition(makeDraft({ name: 'B' }));
+    await Promise.all(
+      [a, b].map((tuition) =>
+        upsertAttendance({
+          tuitionId: tuition.id,
+          date: '2026-12-14',
+          status: 'attended',
+          completedAt: null,
+          source: 'quick_button',
+        })
+      )
+    );
+    expect(await listAllAttendance()).toHaveLength(2);
+  });
+
+  test('startNextCycle ignores a repeated request for the same cycle', async () => {
+    const tuition = await createTuition(makeDraft());
+    await startNextCycle(tuition.id, false, tuition.currentCycle);
+    const again = await startNextCycle(tuition.id, false, tuition.currentCycle);
+    expect(again.currentCycle).toBe(2);
   });
 });

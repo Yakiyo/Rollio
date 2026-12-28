@@ -2,10 +2,10 @@ import * as Notifications from 'expo-notifications';
 import { AndroidImportance } from 'expo-notifications';
 import { Platform } from 'react-native';
 import { listAllAttendance, upsertAttendance } from '@/db/attendanceRepo';
-import { listTuitions } from '@/db/tuitionRepo';
+import { getTuitionById, listTuitions } from '@/db/tuitionRepo';
 import { buildNotificationIdentifier, computeNotificationPlan } from '@/domain/cycleLogic';
 import type { AttendanceStatus } from '@/types/models';
-import { formatTime12h } from '@/utils/date';
+import { completionTimestampFor, formatTime12h } from '@/utils/date';
 import {
   ACTION_MARK_ATTENDED,
   ACTION_MARK_MISSED,
@@ -36,6 +36,10 @@ export function configureForegroundNotificationHandler(): void {
  * quick-action notification category.
  */
 export async function setupNotificationChannelAndCategory(): Promise<void> {
+  if (Platform.OS === 'web') {
+    return;
+  }
+
   if (Platform.OS === 'android') {
     await Notifications.setNotificationChannelAsync(ANDROID_CHANNEL_ID, {
       name: 'Class Reminders',
@@ -64,6 +68,9 @@ export async function setupNotificationChannelAndCategory(): Promise<void> {
  * Checks and requests notification permissions if not yet granted.
  */
 export async function ensureNotificationPermissions(): Promise<boolean> {
+  if (Platform.OS === 'web') {
+    return false;
+  }
   const existing = await Notifications.getPermissionsAsync();
   if (existing.granted) {
     return true;
@@ -121,6 +128,9 @@ export async function cancelOccurrenceNotification(
   tuitionId: string,
   dateKey: string
 ): Promise<void> {
+  if (Platform.OS === 'web') {
+    return;
+  }
   const identifier = buildNotificationIdentifier(tuitionId, dateKey);
 
   try {
@@ -175,7 +185,13 @@ async function runReconciliation(now: Date): Promise<void> {
 
     const existingTimestamp = getScheduledTriggerTimestamp(scheduled.trigger);
     const desiredTimestamp = desired.triggerDate.getTime();
-    if (existingTimestamp !== null && Math.abs(existingTimestamp - desiredTimestamp) < 1000) {
+    const existingName = parseNotificationData(scheduled.content?.data)?.tuitionName;
+    const isRenamed = existingName !== undefined && existingName !== desired.tuitionName;
+    if (
+      !isRenamed &&
+      existingTimestamp !== null &&
+      Math.abs(existingTimestamp - desiredTimestamp) < 1000
+    ) {
       alreadyScheduledValid.add(scheduled.identifier);
     } else {
       await Notifications.cancelScheduledNotificationAsync(scheduled.identifier);
@@ -215,6 +231,9 @@ async function runReconciliation(now: Date): Promise<void> {
  * Serialized to prevent duplicate scheduling during concurrent startup/resume calls.
  */
 export async function reconcileScheduledNotifications(now: Date = new Date()): Promise<void> {
+  if (Platform.OS === 'web') {
+    return;
+  }
   const previous = reconcileInFlight ?? Promise.resolve();
   const next = previous.catch(() => undefined).then(() => runReconciliation(now));
   reconcileInFlight = next;
@@ -232,6 +251,14 @@ export interface HandleNotificationActionResult {
   tuitionId?: string;
   date?: string;
   status?: AttendanceStatus;
+}
+
+async function dismissQuietly(identifier: string): Promise<void> {
+  try {
+    await Notifications.dismissNotificationAsync(identifier);
+  } catch {
+    // Ignore if already dismissed.
+  }
 }
 
 /**
@@ -258,21 +285,28 @@ export async function handleNotificationActionResponse(
     return { handled: false };
   }
 
+  if (!(await getTuitionById(payload.tuitionId))) {
+    // The tuition was deleted while its reminder was still in the shade.
+    await cancelOccurrenceNotification(payload.tuitionId, payload.date);
+    await dismissQuietly(response.notification.request.identifier);
+    return { handled: false };
+  }
+
   await upsertAttendance({
     tuitionId: payload.tuitionId,
     date: payload.date,
     status,
-    completedAt: status === 'attended' ? new Date().toISOString() : null,
+    completedAt: status === 'attended' ? completionTimestampFor(payload.date) : null,
     source: 'notification',
   });
 
   await cancelOccurrenceNotification(payload.tuitionId, payload.date);
+  await dismissQuietly(response.notification.request.identifier);
   try {
-    await Notifications.dismissNotificationAsync(response.notification.request.identifier);
+    await reconcileScheduledNotifications();
   } catch {
-    // Ignore if already dismissed.
+    // The mark is already saved; the queue is rebuilt on next app open.
   }
-  await reconcileScheduledNotifications();
 
   return {
     handled: true,

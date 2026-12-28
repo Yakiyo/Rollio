@@ -1,403 +1,307 @@
 import React, { useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { useThemeColors } from '@/theme/colors';
+import { ON_ACCENT, useThemeColors } from '@/theme/colors';
+import { RADIUS, type } from '@/theme/layout';
 import type { AttendanceRecord, AttendanceStatus, Tuition, Weekday } from '@/types/models';
+import { getScheduledEndTimeForDate } from '@/domain/cycleLogic';
 import {
+  formatDayLabel,
+  formatTime12h,
   formatTimestampTime12h,
   getMonthGrid,
+  getMonthLabel,
   getWeekdayLabel,
   parseLocalDateKey,
   toLocalDateKey,
 } from '@/utils/date';
+import { Button } from './Button';
+import { IconButton } from './IconButton';
 
-const WEEKDAY_HEADERS: Weekday[] = [0, 1, 2, 3, 4, 5, 6];
-const MONTH_NAMES = [
-  'January',
-  'February',
-  'March',
-  'April',
-  'May',
-  'June',
-  'July',
-  'August',
-  'September',
-  'October',
-  'November',
-  'December',
-] as const;
+const WEEKDAYS: Weekday[] = [0, 1, 2, 3, 4, 5, 6];
 
 interface AttendanceCalendarProps {
   tuition: Tuition;
   records: AttendanceRecord[];
-  onMarkDate: (dateKey: string, status: AttendanceStatus) => void;
-  onClearDate: (dateKey: string) => void;
+  todayKey: string;
+  onMark: (dateKey: string, status: AttendanceStatus | null) => void;
 }
 
 export function AttendanceCalendar({
   tuition,
   records,
-  onMarkDate,
-  onClearDate,
+  todayKey,
+  onMark,
 }: AttendanceCalendarProps) {
   const colors = useThemeColors();
-  const today = useMemo(() => new Date(), []);
-  const todayKey = useMemo(() => toLocalDateKey(today), [today]);
+  const [selectedKey, setSelectedKey] = useState(todayKey);
+  const [view, setView] = useState(() => {
+    const today = parseLocalDateKey(todayKey);
+    return { year: today.getFullYear(), month: today.getMonth() };
+  });
 
-  const [viewYear, setViewYear] = useState(today.getFullYear());
-  const [viewMonth, setViewMonth] = useState(today.getMonth());
-  const [selectedDateKey, setSelectedDateKey] = useState(todayKey);
-
+  const recordsByDate = useMemo(
+    () => new Map(records.map((record) => [record.date, record])),
+    [records]
+  );
   const scheduledDays = useMemo(
-    () => new Set(tuition.schedules.map((s) => s.dayOfWeek)),
+    () => new Set(tuition.schedules.map((item) => item.dayOfWeek)),
     [tuition.schedules]
   );
+  const cells = useMemo(() => getMonthGrid(view.year, view.month), [view]);
+  const createdKey = toLocalDateKey(new Date(tuition.createdAt));
 
-  const recordsByDate = useMemo(() => {
-    const map = new Map<string, AttendanceRecord>();
-    for (const record of records) {
-      map.set(record.date, record);
-    }
-    return map;
-  }, [records]);
-
-  const cells = useMemo(() => getMonthGrid(viewYear, viewMonth), [viewYear, viewMonth]);
-
-  const goPrevMonth = () => {
-    if (viewMonth === 0) {
-      setViewYear((y) => y - 1);
-      setViewMonth(11);
-    } else {
-      setViewMonth((m) => m - 1);
-    }
+  const select = (dateKey: string) => {
+    const date = parseLocalDateKey(dateKey);
+    setSelectedKey(dateKey);
+    setView({ year: date.getFullYear(), month: date.getMonth() });
+  };
+  const shiftMonth = (offset: number) => {
+    const next = new Date(view.year, view.month + offset, 1);
+    setView({ year: next.getFullYear(), month: next.getMonth() });
   };
 
-  const goNextMonth = () => {
-    if (viewMonth === 11) {
-      setViewYear((y) => y + 1);
-      setViewMonth(0);
-    } else {
-      setViewMonth((m) => m + 1);
-    }
-  };
-
-  const selectedRecord = recordsByDate.get(selectedDateKey) ?? null;
-  const selectedDateObj = parseLocalDateKey(selectedDateKey);
-  const selectedWeekday = selectedDateObj.getDay() as Weekday;
-  const isSelectedScheduled = scheduledDays.has(selectedWeekday);
-
-  const selectedDateFormatted = `${getWeekdayLabel(selectedWeekday)}, ${
-    MONTH_NAMES[selectedDateObj.getMonth()].slice(0, 3)
-  } ${selectedDateObj.getDate()}, ${selectedDateObj.getFullYear()}`;
+  const isTodayInView = todayKey.startsWith(
+    `${view.year}-${String(view.month + 1).padStart(2, '0')}`
+  );
 
   return (
-    <View style={[styles.container, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-      <View style={styles.monthHeader}>
-        <Pressable
-          onPress={goPrevMonth}
-          style={[styles.navButton, { backgroundColor: colors.surfaceAlt }]}
+    <View style={[styles.card, { backgroundColor: colors.surface }]}>
+      <DayPanel
+        tuition={tuition}
+        dateKey={selectedKey}
+        todayKey={todayKey}
+        record={recordsByDate.get(selectedKey) ?? null}
+        onMark={(status) => onMark(selectedKey, status)}
+      />
+
+      <View style={[styles.divider, { backgroundColor: colors.border }]} />
+
+      <View style={styles.monthRow}>
+        <Text
+          accessibilityRole="header"
+          style={[type.heading, styles.grow, { color: colors.textPrimary }]}
         >
-          <Text style={[styles.navButtonText, { color: colors.textPrimary }]}>‹</Text>
-        </Pressable>
-        <Text style={[styles.monthTitle, { color: colors.textPrimary }]}>
-          {MONTH_NAMES[viewMonth]} {viewYear}
+          {getMonthLabel(view.month)} {view.year}
         </Text>
-        <Pressable
-          onPress={goNextMonth}
-          style={[styles.navButton, { backgroundColor: colors.surfaceAlt }]}
-        >
-          <Text style={[styles.navButtonText, { color: colors.textPrimary }]}>›</Text>
-        </Pressable>
+        {!(isTodayInView && selectedKey === todayKey) && (
+          <IconButton
+            icon="today"
+            label="Go to today"
+            color={colors.textPrimary}
+            onPress={() => select(todayKey)}
+          />
+        )}
+        <IconButton
+          icon="chevron_left"
+          label="Previous month"
+          color={colors.textPrimary}
+          onPress={() => shiftMonth(-1)}
+        />
+        <IconButton
+          icon="chevron_right"
+          label="Next month"
+          color={colors.textPrimary}
+          onPress={() => shiftMonth(1)}
+        />
       </View>
 
-      <View style={styles.weekdayRow}>
-        {WEEKDAY_HEADERS.map((day) => (
-          <Text key={day} style={[styles.weekdayHeader, { color: colors.textMuted }]}>
-            {getWeekdayLabel(day)}
-          </Text>
-        ))}
-      </View>
+      <View>
+        <View style={styles.week}>
+          {WEEKDAYS.map((day) => (
+            <Text key={day} style={[type.small, styles.weekday, { color: colors.textMuted }]}>
+              {getWeekdayLabel(day)}
+            </Text>
+          ))}
+        </View>
+        <View style={styles.grid}>
+          {cells.map((cell) => {
+            const record = recordsByDate.get(cell.dateKey);
+            const isToday = cell.dateKey === todayKey;
+            const isSelected = cell.dateKey === selectedKey;
+            const isScheduled = scheduledDays.has(cell.dayOfWeek);
+            const isAttended = record?.status === 'attended';
+            const isCurrent = record?.cycleNumber === tuition.currentCycle;
+            const isUnmarked =
+              !record && isScheduled && cell.dateKey < todayKey && cell.dateKey >= createdKey;
 
-      <View style={styles.grid}>
-        {cells.map((cell) => {
-          const record = recordsByDate.get(cell.dateKey);
-          const isToday = cell.dateKey === todayKey;
-          const isSelected = cell.dateKey === selectedDateKey;
-          const isScheduled = scheduledDays.has(cell.dayOfWeek);
+            const solid = isAttended && isCurrent;
+            const textColor = solid
+              ? ON_ACCENT
+              : record?.status === 'missed'
+                ? colors.danger
+                : colors.textPrimary;
+            const status = record
+              ? `${record.status}, cycle ${record.cycleNumber}`
+              : isUnmarked
+                ? 'not marked'
+                : isScheduled
+                  ? 'class day'
+                  : 'no class';
 
-          const isCurrentCycleAttended =
-            record?.status === 'attended' && record.cycleNumber === tuition.currentCycle;
-          const isPastCycleAttended =
-            record?.status === 'attended' && record.cycleNumber !== tuition.currentCycle;
-          const isMissed = record?.status === 'missed';
-
-          let cellBg = 'transparent';
-          let textColor = cell.inMonth ? colors.textPrimary : colors.textMuted;
-          let borderColor = 'transparent';
-
-          if (isCurrentCycleAttended) {
-            cellBg = tuition.color;
-            textColor = '#FFFFFF';
-          } else if (isPastCycleAttended) {
-            cellBg = colors.surfaceAlt;
-            borderColor = tuition.color;
-            textColor = colors.textPrimary;
-          } else if (isMissed) {
-            cellBg = colors.dangerBg;
-            textColor = colors.danger;
-          } else if (isToday) {
-            borderColor = colors.primary;
-          }
-
-          if (isSelected) {
-            borderColor = colors.textPrimary;
-          }
-
-          return (
-            <Pressable
-              key={cell.dateKey}
-              onPress={() => setSelectedDateKey(cell.dateKey)}
-              style={styles.cellWrapper}
-            >
-              <View
+            return (
+              <Pressable
+                key={cell.dateKey}
+                onPress={() => select(cell.dateKey)}
+                accessibilityRole="button"
+                accessibilityLabel={`${formatDayLabel(cell.dateKey)}, ${status}`}
+                accessibilityState={{ selected: isSelected }}
                 style={[
-                  styles.cellCircle,
-                  {
-                    backgroundColor: cellBg,
-                    borderColor,
-                    borderWidth: isSelected ? 2 : isPastCycleAttended || isToday ? 1.5 : 0,
-                    opacity: cell.inMonth ? 1 : 0.45,
-                  },
+                  styles.cell,
+                  { borderColor: isSelected ? colors.textPrimary : 'transparent' },
                 ]}
               >
-                <Text style={[styles.cellText, { color: textColor }]}>{cell.day}</Text>
                 <View
                   style={[
-                    styles.scheduledDot,
-                    {
-                      backgroundColor: isScheduled
-                        ? isCurrentCycleAttended
-                          ? '#FFFFFF'
-                          : tuition.color
-                        : 'transparent',
-                    },
+                    styles.day,
+                    { opacity: cell.inMonth ? 1 : 0.4 },
+                    solid && { backgroundColor: tuition.color },
+                    isAttended && !isCurrent && { backgroundColor: colors.surfaceAlt },
+                    record?.status === 'missed' && { backgroundColor: colors.dangerBg },
+                    isUnmarked && [styles.unmarked, { borderColor: colors.textMuted }],
                   ]}
-                />
-              </View>
-            </Pressable>
-          );
-        })}
-      </View>
-
-      <View style={styles.legendRow}>
-        <View style={styles.legendItem}>
-          <View style={[styles.legendSwatch, { backgroundColor: tuition.color }]} />
-          <Text style={[styles.legendText, { color: colors.textSecondary }]}>Current cycle</Text>
-        </View>
-        <View style={styles.legendItem}>
-          <View
-            style={[
-              styles.legendSwatch,
-              { backgroundColor: colors.surfaceAlt, borderColor: tuition.color, borderWidth: 1.5 },
-            ]}
-          />
-          <Text style={[styles.legendText, { color: colors.textSecondary }]}>Past cycle</Text>
-        </View>
-        <View style={styles.legendItem}>
-          <View style={[styles.legendSwatch, { backgroundColor: colors.dangerBg }]} />
-          <Text style={[styles.legendText, { color: colors.textSecondary }]}>Missed</Text>
+                >
+                  <Text
+                    maxFontSizeMultiplier={1.3}
+                    style={[
+                      styles.dayText,
+                      { color: textColor },
+                      isToday && styles.todayText,
+                      record?.status === 'missed' && styles.missedText,
+                    ]}
+                  >
+                    {cell.day}
+                  </Text>
+                  {!record && !isUnmarked && isScheduled && (
+                    <View style={[styles.dot, { backgroundColor: colors.textMuted }]} />
+                  )}
+                </View>
+              </Pressable>
+            );
+          })}
         </View>
       </View>
 
-      <View style={[styles.actionBar, { backgroundColor: colors.surfaceAlt, borderColor: colors.border }]}>
-        <View style={styles.actionInfo}>
-          <Text style={[styles.selectedDateLabel, { color: colors.textPrimary }]}>
-            {selectedDateFormatted}
-          </Text>
-          <Text style={[styles.selectedMeta, { color: colors.textSecondary }]}>
-            {selectedRecord
-              ? selectedRecord.status === 'attended'
-                ? `Attended (Cycle ${selectedRecord.cycleNumber})${
-                    selectedRecord.completedAt
-                      ? ` · ${formatTimestampTime12h(selectedRecord.completedAt)}`
-                      : ''
-                  }`
-                : `Missed (Cycle ${selectedRecord.cycleNumber})`
-              : isSelectedScheduled
-                ? 'Scheduled class · Unmarked'
-                : 'Unscheduled day · Tap Attended for makeup class'}
-          </Text>
-        </View>
+      <View style={styles.legend}>
+        <LegendItem label="Attended" style={{ backgroundColor: tuition.color }} />
+        {tuition.currentCycle > 1 && (
+          <LegendItem label="Past cycle" style={{ backgroundColor: colors.surfaceAlt }} />
+        )}
+        <LegendItem label="Missed" style={{ backgroundColor: colors.dangerBg }} />
+        <LegendItem
+          label="Not marked"
+          style={{ ...styles.unmarked, borderColor: colors.textMuted }}
+        />
+      </View>
+    </View>
+  );
+}
 
-        <View style={styles.actionButtons}>
-          <Pressable
-            onPress={() => onMarkDate(selectedDateKey, 'attended')}
-            style={[
-              styles.actionBtn,
-              {
-                backgroundColor:
-                  selectedRecord?.status === 'attended' ? colors.success : tuition.color,
-              },
-            ]}
-          >
-            <Text style={styles.actionBtnText}>Attended</Text>
-          </Pressable>
+function LegendItem({ label, style }: { label: string; style: object }) {
+  const colors = useThemeColors();
+  return (
+    <View style={styles.legendItem}>
+      <View style={[styles.swatch, style]} />
+      <Text style={[type.small, { color: colors.textSecondary }]}>{label}</Text>
+    </View>
+  );
+}
 
-          <Pressable
-            onPress={() => onMarkDate(selectedDateKey, 'missed')}
-            style={[
-              styles.actionBtn,
-              {
-                backgroundColor:
-                  selectedRecord?.status === 'missed' ? colors.danger : colors.surface,
-                borderColor: colors.danger,
-                borderWidth: 1,
-              },
-            ]}
-          >
-            <Text
-              style={[
-                styles.actionBtnText,
-                { color: selectedRecord?.status === 'missed' ? '#FFFFFF' : colors.danger },
-              ]}
-            >
-              Missed
-            </Text>
-          </Pressable>
+interface DayPanelProps {
+  tuition: Tuition;
+  dateKey: string;
+  todayKey: string;
+  record: AttendanceRecord | null;
+  onMark: (status: AttendanceStatus | null) => void;
+}
 
-          {selectedRecord && (
-            <Pressable
-              onPress={() => onClearDate(selectedDateKey)}
-              style={[
-                styles.actionBtn,
-                {
-                  backgroundColor: colors.surface,
-                  borderColor: colors.border,
-                  borderWidth: 1,
-                },
-              ]}
-            >
-              <Text style={[styles.actionBtnText, { color: colors.textSecondary }]}>Clear</Text>
-            </Pressable>
-          )}
-        </View>
+function describeDay({
+  tuition,
+  dateKey,
+  todayKey,
+  record,
+}: Omit<DayPanelProps, 'onMark'>): string {
+  if (record) {
+    const time = record.completedAt ? ` at ${formatTimestampTime12h(record.completedAt)}` : '';
+    const cycle =
+      record.cycleNumber === tuition.currentCycle ? '' : `, in cycle ${record.cycleNumber}`;
+    return record.status === 'attended' ? `Attended${time}${cycle}` : `Missed${cycle}`;
+  }
+  if (dateKey > todayKey) {
+    return 'Upcoming. Mark it missed if it is cancelled.';
+  }
+  const endTime = getScheduledEndTimeForDate(tuition, parseLocalDateKey(dateKey));
+  if (dateKey === todayKey) {
+    return endTime ? `Class ends ${formatTime12h(endTime)}` : 'No class scheduled';
+  }
+  const base = endTime ? 'Not marked yet' : 'No class scheduled';
+  return tuition.currentCycle > 1 ? `${base}. Counts in cycle ${tuition.currentCycle}.` : base;
+}
+
+function DayPanel({ tuition, dateKey, todayKey, record, onMark }: DayPanelProps) {
+  const colors = useThemeColors();
+  const attended = record?.status === 'attended';
+  const missed = record?.status === 'missed';
+  const label = formatDayLabel(dateKey);
+
+  return (
+    <View style={styles.panel}>
+      <View>
+        <Text style={[type.title, { color: colors.textPrimary }]}>
+          {dateKey === todayKey ? `Today, ${label}` : label}
+        </Text>
+        <Text style={[type.body, { color: colors.textSecondary }]}>
+          {describeDay({ tuition, dateKey, todayKey, record })}
+        </Text>
+      </View>
+      <View style={styles.actions}>
+        <Button
+          label="Attended"
+          fill={missed ? undefined : tuition.color}
+          textColor={missed ? undefined : ON_ACCENT}
+          selected={attended}
+          disabled={dateKey > todayKey && !attended}
+          onPress={() => !attended && onMark('attended')}
+          style={styles.action}
+        />
+        <Button
+          label="Missed"
+          fill={missed ? colors.danger : undefined}
+          textColor={missed ? colors.onDanger : undefined}
+          selected={missed}
+          onPress={() => !missed && onMark('missed')}
+          style={styles.action}
+        />
+        {record && <Button label="Clear" onPress={() => onMark(null)} />}
       </View>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    borderRadius: 14,
-    borderWidth: 1,
-    padding: 14,
-    gap: 12,
-  },
-  monthHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  navButton: {
-    width: 34,
-    height: 34,
-    borderRadius: 10,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  navButtonText: {
-    fontSize: 20,
-    fontWeight: '700',
-    lineHeight: 22,
-  },
-  monthTitle: {
-    fontSize: 16,
-    fontWeight: '700',
-  },
-  weekdayRow: {
-    flexDirection: 'row',
-  },
-  weekdayHeader: {
-    flex: 1,
-    textAlign: 'center',
-    fontSize: 11,
-    fontWeight: '600',
-  },
-  grid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-  },
-  cellWrapper: {
-    width: '14.2857%',
-    aspectRatio: 1,
+  grow: { flex: 1 },
+  card: { borderRadius: RADIUS.card, padding: 18, gap: 12 },
+  panel: { gap: 14 },
+  actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  action: { flexGrow: 1 },
+  divider: { height: 1, marginTop: 6 },
+  monthRow: { flexDirection: 'row', alignItems: 'center' },
+  week: { flexDirection: 'row', marginBottom: 4 },
+  weekday: { flex: 1, textAlign: 'center' },
+  grid: { flexDirection: 'row', flexWrap: 'wrap' },
+  cell: {
+    width: `${100 / 7}%`,
+    height: 48,
     padding: 2,
-    alignItems: 'center',
-    justifyContent: 'center',
+    borderWidth: 2,
+    borderRadius: 13,
   },
-  cellCircle: {
-    width: '100%',
-    height: '100%',
-    borderRadius: 10,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 2,
-  },
-  cellText: {
-    fontSize: 13,
-    fontWeight: '600',
-  },
-  scheduledDot: {
-    width: 4,
-    height: 4,
-    borderRadius: 2,
-  },
-  legendRow: {
-    flexDirection: 'row',
-    justifyContent: 'center',
-    gap: 14,
-    paddingTop: 2,
-  },
-  legendItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-  },
-  legendSwatch: {
-    width: 10,
-    height: 10,
-    borderRadius: 3,
-  },
-  legendText: {
-    fontSize: 11,
-  },
-  actionBar: {
-    borderRadius: 12,
-    borderWidth: 1,
-    padding: 12,
-    gap: 10,
-  },
-  actionInfo: {
-    gap: 2,
-  },
-  selectedDateLabel: {
-    fontSize: 14,
-    fontWeight: '700',
-  },
-  selectedMeta: {
-    fontSize: 12,
-  },
-  actionButtons: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  actionBtn: {
-    flex: 1,
-    paddingVertical: 9,
-    borderRadius: 9,
-    alignItems: 'center',
-  },
-  actionBtnText: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: '#FFFFFF',
-  },
+  day: { flex: 1, borderRadius: 9, alignItems: 'center', justifyContent: 'center' },
+  dayText: { fontSize: 15, fontWeight: '500', fontVariant: ['tabular-nums'] },
+  todayText: { fontWeight: '900', textDecorationLine: 'underline' },
+  missedText: { textDecorationLine: 'line-through' },
+  unmarked: { borderWidth: 1.5, borderStyle: 'dashed' },
+  dot: { position: 'absolute', bottom: 5, width: 4, height: 4, borderRadius: 2 },
+  legend: { flexDirection: 'row', flexWrap: 'wrap', columnGap: 16, rowGap: 6 },
+  legendItem: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  swatch: { width: 14, height: 14, borderRadius: 4 },
 });

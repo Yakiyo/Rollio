@@ -1,442 +1,279 @@
-import * as Haptics from 'expo-haptics';
 import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useCallback, useMemo, useState } from 'react';
-import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AttendanceCalendar } from '@/components/AttendanceCalendar';
-import {
-  clearAttendance,
-  listAttendanceByTuition,
-  upsertAttendance,
-} from '@/db/attendanceRepo';
+import { Button } from '@/components/Button';
+import { IconButton } from '@/components/IconButton';
+import { RegisterCard } from '@/components/RegisterCard';
+import { Sheet } from '@/components/Sheet';
+import { UndoBar } from '@/components/UndoBar';
+import { listAttendanceByTuition } from '@/db/attendanceRepo';
 import { deleteTuition, getTuitionById, startNextCycle } from '@/db/tuitionRepo';
 import { computeCycleStats } from '@/domain/cycleLogic';
-import {
-  cancelOccurrenceNotification,
-  reconcileScheduledNotifications,
-} from '@/notifications/notificationService';
+import { useTodayKey } from '@/hooks/useTodayKey';
+import { useUndoableAttendance } from '@/hooks/useUndoableAttendance';
+import { syncReminders } from '@/services/attendanceService';
 import { useThemeColors } from '@/theme/colors';
+import { GUTTER, RADIUS, layout, type } from '@/theme/layout';
 import type { AttendanceRecord, AttendanceStatus, Tuition } from '@/types/models';
-import { formatTimestampTime12h, toLocalDateKey } from '@/utils/date';
+import { formatDayLabel } from '@/utils/date';
 import { subscribeAttendanceRefresh } from '@/utils/refreshBus';
+
+type OpenSheet = 'cycle' | 'delete' | null;
+
+function plural(count: number, noun: string): string {
+  return `${count} ${noun}${count === 1 ? '' : noun.endsWith('s') ? 'es' : 's'}`;
+}
 
 export default function TuitionDetailScreen() {
   const colors = useThemeColors();
+  const insets = useSafeAreaInsets();
   const router = useRouter();
+  const todayKey = useTodayKey();
   const { id } = useLocalSearchParams<{ id: string }>();
 
   const [tuition, setTuition] = useState<Tuition | null>(null);
   const [records, setRecords] = useState<AttendanceRecord[]>([]);
-  const [loaded, setLoaded] = useState(false);
+  const [state, setState] = useState<'loading' | 'ready' | 'failed'>('loading');
+  const [sheet, setSheet] = useState<OpenSheet>(null);
+  const [busy, setBusy] = useState(false);
+  const [sheetError, setSheetError] = useState(false);
 
-  const loadData = useCallback(async () => {
-    if (!id) {
-      return;
+  const load = useCallback(async () => {
+    try {
+      const [nextTuition, nextRecords] = await Promise.all([
+        getTuitionById(id),
+        listAttendanceByTuition(id),
+      ]);
+      setTuition(nextTuition);
+      setRecords(nextRecords);
+      setState('ready');
+    } catch {
+      setState('failed');
     }
-    const [loadedTuition, loadedRecords] = await Promise.all([
-      getTuitionById(id),
-      listAttendanceByTuition(id),
-    ]);
-    setTuition(loadedTuition);
-    setRecords(loadedRecords);
-    setLoaded(true);
   }, [id]);
+  const { notice, mark, undo } = useUndoableAttendance(load);
 
   useFocusEffect(
     useCallback(() => {
-      void loadData();
-      return subscribeAttendanceRefresh(() => {
-        void loadData();
-      });
-    }, [loadData])
+      void load();
+      return subscribeAttendanceRefresh(() => void load());
+    }, [load])
   );
 
-  const todayKey = toLocalDateKey(new Date());
-  const todayRecord = useMemo(
-    () => records.find((r) => r.date === todayKey) ?? null,
-    [records, todayKey]
+  const attendedDates = useMemo(
+    () =>
+      records
+        .filter(
+          (record) =>
+            record.status === 'attended' && record.cycleNumber === tuition?.currentCycle
+        )
+        .map((record) => record.date)
+        .sort(),
+    [records, tuition?.currentCycle]
   );
 
-  const stats = useMemo(() => {
-    if (!tuition) {
-      return null;
-    }
-    return computeCycleStats(records, tuition.currentCycle, tuition.targetClasses);
-  }, [tuition, records]);
-
-  const handleMarkDate = useCallback(
-    async (
-      dateKey: string,
-      status: AttendanceStatus,
-      source: 'quick_button' | 'calendar' = 'calendar'
-    ) => {
-      if (!tuition) {
-        return;
-      }
-      if (status === 'attended') {
-        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(
-          () => undefined
-        );
-      } else {
-        void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => undefined);
-      }
-
-      await upsertAttendance({
-        tuitionId: tuition.id,
-        date: dateKey,
-        status,
-        completedAt: status === 'attended' ? new Date().toISOString() : null,
-        source,
-      });
-      await cancelOccurrenceNotification(tuition.id, dateKey);
-      await reconcileScheduledNotifications();
-      await loadData();
-    },
-    [tuition, loadData]
-  );
-
-  const handleClearDate = useCallback(
-    async (dateKey: string) => {
-      if (!tuition) {
-        return;
-      }
-      await clearAttendance(tuition.id, dateKey);
-      await reconcileScheduledNotifications();
-      await loadData();
-    },
-    [tuition, loadData]
-  );
-
-  const handleStartNewCycle = () => {
-    if (!tuition || !stats) {
-      return;
-    }
-
-    const executeReset = async (carryOverOverflow: boolean) => {
-      await startNextCycle(tuition.id, carryOverOverflow);
-      await loadData();
-    };
-
-    if (stats.overflowCount > 0) {
-      Alert.alert(
-        'Start New Cycle',
-        `You have ${stats.overflowCount} extra class${
-          stats.overflowCount === 1 ? '' : 'es'
-        } beyond ${stats.targetClasses}. Carry ${
-          stats.overflowCount === 1 ? 'it' : 'them'
-        } over to Cycle ${tuition.currentCycle + 1}?`,
-        [
-          { text: 'Cancel', style: 'cancel' },
-          {
-            text: 'Start at 0',
-            onPress: () => void executeReset(false),
-          },
-          {
-            text: `Carry over ${stats.overflowCount}`,
-            onPress: () => void executeReset(true),
-          },
-        ]
-      );
-      return;
-    }
-
-    Alert.alert(
-      'Start New Cycle',
-      `Begin Cycle ${tuition.currentCycle + 1} at 0 / ${stats.targetClasses}?`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Start New Cycle',
-          onPress: () => void executeReset(false),
-        },
-      ]
-    );
-  };
-
-  const handleDelete = () => {
-    if (!tuition) {
-      return;
-    }
-    Alert.alert(
-      'Delete Tuition',
-      `Delete "${tuition.name}" and all of its attendance history?`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Delete',
-          style: 'destructive',
-          onPress: () => {
-            void (async () => {
-              await deleteTuition(tuition.id);
-              await reconcileScheduledNotifications();
-              router.back();
-            })();
-          },
-        },
-      ]
-    );
-  };
-
-  if (!loaded) {
-    return <View style={[styles.screen, { backgroundColor: colors.background }]} />;
+  if (state === 'loading') {
+    return <View style={styles.screen} />;
   }
-
-  if (!tuition || !stats) {
+  if (!tuition) {
     return (
-      <View style={[styles.missingWrap, { backgroundColor: colors.background }]}>
-        <Text style={[styles.missingText, { color: colors.textSecondary }]}>
-          Tuition not found.
+      <View style={[layout.column, styles.missing]}>
+        <Text style={[type.body, { color: colors.textPrimary }]}>
+          {state === 'failed'
+            ? "Couldn't open this tuition."
+            : 'This tuition is no longer here.'}
         </Text>
+        {state === 'failed' && <Button label="Try again" onPress={() => void load()} />}
       </View>
     );
   }
 
-  const isAttendedToday = todayRecord?.status === 'attended';
+  const stats = computeCycleStats(records, tuition.currentCycle, tuition.targetClasses);
+  const nextCycle = tuition.currentCycle + 1;
+
+  const openSheet = (next: OpenSheet) => {
+    setSheetError(false);
+    setSheet(next);
+  };
+  const runSheetAction = async (action: () => Promise<void>) => {
+    setBusy(true);
+    setSheetError(false);
+    try {
+      await action();
+      setSheet(null);
+    } catch {
+      setSheetError(true);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const advanceCycle = (carryOver: boolean) =>
+    void runSheetAction(async () => {
+      await startNextCycle(tuition.id, carryOver, tuition.currentCycle);
+      await load();
+    });
+  const remove = () =>
+    void runSheetAction(async () => {
+      await deleteTuition(tuition.id);
+      await syncReminders();
+      if (router.canGoBack()) {
+        router.back();
+      } else {
+        router.replace('/');
+      }
+    });
+
+  const handleMark = (dateKey: string, status: AttendanceStatus | null) =>
+    void mark(
+      tuition.id,
+      dateKey,
+      status,
+      dateKey === todayKey ? 'quick_button' : 'calendar',
+      `${formatDayLabel(dateKey)} ${status ? `marked ${status}` : 'cleared'}`
+    );
+
+  const cycleMessage = stats.isComplete
+    ? stats.overflowCount > 0
+      ? `You have taught ${plural(stats.overflowCount, 'class')} beyond ${stats.targetClasses}. Carry over what hasn't been paid for, or start from zero.`
+      : `Cycle ${tuition.currentCycle} is complete. The next one starts from zero.`
+    : `Only ${stats.attendedCount} of ${stats.targetClasses} classes are done. The next cycle starts from zero and this one can't be reopened.`;
+  const errorLine = sheetError && (
+    <Text accessibilityLiveRegion="polite" style={[type.body, { color: colors.danger }]}>
+      {"That didn't save. Try again."}
+    </Text>
+  );
 
   return (
-    <View style={[styles.screen, { backgroundColor: colors.background }]}>
+    <View style={styles.screen}>
       <Stack.Screen
         options={{
           title: tuition.name,
           headerRight: () => (
-            <Pressable
+            <IconButton
+              icon="edit"
+              label="Edit tuition"
+              color={colors.textPrimary}
               onPress={() => router.push(`/tuition/form?id=${tuition.id}`)}
-              style={[styles.editHeaderBtn, { backgroundColor: colors.surfaceAlt }]}
-            >
-              <Text style={[styles.editHeaderText, { color: colors.textPrimary }]}>Edit</Text>
-            </Pressable>
+            />
           ),
         }}
       />
 
-      <ScrollView contentContainerStyle={styles.content}>
-        <View
-          style={[
-            styles.cycleCard,
-            { backgroundColor: colors.surface, borderColor: colors.border },
-          ]}
-        >
-          <View style={styles.cycleTopRow}>
-            <View>
-              <Text style={[styles.cycleTitle, { color: colors.textSecondary }]}>
-                Cycle #{tuition.currentCycle}
-              </Text>
-              <Text style={[styles.cycleCount, { color: colors.textPrimary }]}>
-                {stats.attendedCount} / {stats.targetClasses} classes
-              </Text>
-            </View>
-            {stats.isComplete && (
-              <View style={[styles.completePill, { backgroundColor: colors.successBg }]}>
-                <Text style={[styles.completePillText, { color: colors.success }]}>
-                  Cycle Complete
+      <ScrollView
+        contentContainerStyle={[
+          layout.column,
+          styles.content,
+          { paddingBottom: insets.bottom + 96 },
+        ]}
+      >
+        <View style={styles.register}>
+          <RegisterCard tuition={tuition} stats={stats} attendedDates={attendedDates} />
+          {stats.isComplete && (
+            <View style={[styles.due, { backgroundColor: colors.due }]}>
+              <View>
+                <Text style={[type.title, { color: colors.onDue }]}>Payment due</Text>
+                <Text style={[type.body, { color: colors.onDue }]}>
+                  Once you have been paid, start the next cycle.
                 </Text>
               </View>
-            )}
-          </View>
-
-          <View style={[styles.progressTrack, { backgroundColor: colors.surfaceAlt }]}>
-            <View
-              style={[
-                styles.progressFill,
-                {
-                  backgroundColor: stats.isComplete ? colors.success : tuition.color,
-                  width: `${Math.round(stats.progressRatio * 100)}%`,
-                },
-              ]}
-            />
-          </View>
-
-          <View style={styles.cycleMetaRow}>
-            <Text style={[styles.cycleMetaText, { color: colors.textSecondary }]}>
-              Missed this cycle: {stats.missedCount}
-            </Text>
-            {stats.overflowCount > 0 && (
-              <Text style={[styles.cycleMetaText, { color: colors.warning, fontWeight: '700' }]}>
-                +{stats.overflowCount} overflow
-              </Text>
-            )}
-          </View>
-
-          <View style={styles.cycleActions}>
-            <Pressable
-              onPress={() => {
-                if (!isAttendedToday) {
-                  void handleMarkDate(todayKey, 'attended', 'quick_button');
-                }
-              }}
-              disabled={isAttendedToday}
-              style={[
-                styles.primaryActionBtn,
-                {
-                  backgroundColor: isAttendedToday ? colors.successBg : tuition.color,
-                },
-              ]}
-            >
-              <Text
-                style={[
-                  styles.primaryActionText,
-                  { color: isAttendedToday ? colors.success : '#FFFFFF' },
-                ]}
-              >
-                {isAttendedToday
-                  ? `✓ Done Today${
-                      todayRecord.completedAt
-                        ? ` (${formatTimestampTime12h(todayRecord.completedAt)})`
-                        : ''
-                    }`
-                  : 'Done Today'}
-              </Text>
-            </Pressable>
-
-            <Pressable
-              onPress={handleStartNewCycle}
-              style={[
-                styles.secondaryActionBtn,
-                {
-                  backgroundColor: stats.isComplete ? colors.success : colors.surfaceAlt,
-                  borderColor: stats.isComplete ? colors.success : colors.border,
-                },
-              ]}
-            >
-              <Text
-                style={[
-                  styles.secondaryActionText,
-                  { color: stats.isComplete ? '#FFFFFF' : colors.textPrimary },
-                ]}
-              >
-                Start New Cycle
-              </Text>
-            </Pressable>
-          </View>
+              <Button
+                label={`Start cycle ${nextCycle}`}
+                fill={colors.onDue}
+                textColor="#FFFFFF"
+                onPress={() => openSheet('cycle')}
+              />
+            </View>
+          )}
         </View>
 
         <AttendanceCalendar
           tuition={tuition}
           records={records}
-          onMarkDate={(dateKey, status) => void handleMarkDate(dateKey, status, 'calendar')}
-          onClearDate={(dateKey) => void handleClearDate(dateKey)}
+          todayKey={todayKey}
+          onMark={handleMark}
         />
 
-        <Pressable
-          onPress={handleDelete}
-          style={[
-            styles.deleteBtn,
-            { backgroundColor: colors.dangerBg, borderColor: colors.danger },
-          ]}
-        >
-          <Text style={[styles.deleteBtnText, { color: colors.danger }]}>Delete Tuition</Text>
-        </Pressable>
+        <View style={styles.manage}>
+          {!stats.isComplete && (
+            <Button
+              label={`Start cycle ${nextCycle} early`}
+              onPress={() => openSheet('cycle')}
+            />
+          )}
+          <Button
+            label="Delete tuition"
+            textColor={colors.danger}
+            onPress={() => openSheet('delete')}
+          />
+        </View>
       </ScrollView>
+
+      {notice && (
+        <View style={[layout.column, styles.notice, { bottom: insets.bottom + 20 }]}>
+          <UndoBar notice={notice} onUndo={undo} />
+        </View>
+      )}
+
+      <Sheet
+        visible={sheet === 'cycle'}
+        title={`Start cycle ${nextCycle}?`}
+        message={cycleMessage}
+        onClose={() => setSheet(null)}
+      >
+        {errorLine}
+        {stats.overflowCount > 0 && (
+          <Button
+            label={`Carry over ${plural(stats.overflowCount, 'class')}`}
+            fill={colors.primary}
+            textColor={colors.onPrimary}
+            disabled={busy}
+            onPress={() => advanceCycle(true)}
+          />
+        )}
+        <Button
+          label="Start from zero"
+          fill={stats.overflowCount > 0 ? undefined : colors.primary}
+          textColor={stats.overflowCount > 0 ? undefined : colors.onPrimary}
+          disabled={busy}
+          onPress={() => advanceCycle(false)}
+        />
+        <Button label="Cancel" onPress={() => setSheet(null)} />
+      </Sheet>
+
+      <Sheet
+        visible={sheet === 'delete'}
+        title={`Delete ${tuition.name}?`}
+        message={`This also deletes ${plural(records.length, 'attendance mark')} and can't be undone.`}
+        onClose={() => setSheet(null)}
+      >
+        {errorLine}
+        <Button
+          label="Delete tuition"
+          fill={colors.danger}
+          textColor={colors.onDanger}
+          disabled={busy}
+          onPress={remove}
+        />
+        <Button label="Cancel" onPress={() => setSheet(null)} />
+      </Sheet>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  screen: {
-    flex: 1,
-  },
-  missingWrap: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  missingText: {
-    fontSize: 15,
-  },
-  editHeaderBtn: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 8,
-  },
-  editHeaderText: {
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  content: {
-    padding: 16,
-    gap: 16,
-    paddingBottom: 40,
-  },
-  cycleCard: {
-    borderRadius: 14,
-    borderWidth: 1,
-    padding: 16,
-    gap: 12,
-  },
-  cycleTopRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'flex-start',
-  },
-  cycleTitle: {
-    fontSize: 12,
-    fontWeight: '700',
-    textTransform: 'uppercase',
-    letterSpacing: 0.5,
-  },
-  cycleCount: {
-    fontSize: 22,
-    fontWeight: '800',
-    marginTop: 2,
-  },
-  completePill: {
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 999,
-  },
-  completePillText: {
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  progressTrack: {
-    height: 9,
-    borderRadius: 999,
-    overflow: 'hidden',
-  },
-  progressFill: {
-    height: '100%',
-    borderRadius: 999,
-  },
-  cycleMetaRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-  },
-  cycleMetaText: {
-    fontSize: 13,
-  },
-  cycleActions: {
-    flexDirection: 'row',
-    gap: 10,
-    marginTop: 2,
-  },
-  primaryActionBtn: {
-    flex: 1,
-    paddingVertical: 11,
-    borderRadius: 10,
-    alignItems: 'center',
-  },
-  primaryActionText: {
-    fontSize: 14,
-    fontWeight: '700',
-  },
-  secondaryActionBtn: {
-    flex: 1,
-    paddingVertical: 11,
-    borderRadius: 10,
-    borderWidth: 1,
-    alignItems: 'center',
-  },
-  secondaryActionText: {
-    fontSize: 14,
-    fontWeight: '700',
-  },
-  deleteBtn: {
-    paddingVertical: 13,
-    borderRadius: 12,
-    borderWidth: 1,
-    alignItems: 'center',
-  },
-  deleteBtnText: {
-    fontSize: 14,
-    fontWeight: '700',
+  screen: { flex: 1 },
+  missing: { padding: GUTTER, gap: 16 },
+  content: { paddingHorizontal: GUTTER, paddingTop: 8, gap: 16 },
+  register: { borderRadius: RADIUS.card, overflow: 'hidden' },
+  due: { padding: 20, gap: 14 },
+  manage: { gap: 10, marginTop: 8 },
+  notice: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    marginHorizontal: 'auto',
+    paddingHorizontal: GUTTER,
   },
 });

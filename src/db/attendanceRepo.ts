@@ -3,7 +3,7 @@ import type {
   AttendanceSource,
   AttendanceStatus,
 } from '@/types/models';
-import { getDatabase } from './database';
+import { getDatabase, runInTransaction, runWrite } from './database';
 
 interface AttendanceRow {
   id: number;
@@ -102,7 +102,7 @@ export async function upsertAttendance({
 }: UpsertAttendanceParams): Promise<AttendanceRecord> {
   const db = await getDatabase();
 
-  await db.withExclusiveTransactionAsync(async (txn) => {
+  await runInTransaction(db, async (txn) => {
     const existing = await txn.getFirstAsync<{ id: number }>(
       `SELECT id FROM attendance_records WHERE tuition_id = ? AND date = ?`,
       [tuitionId, date]
@@ -143,8 +143,38 @@ export async function upsertAttendance({
 
 export async function clearAttendance(tuitionId: string, dateKey: string): Promise<void> {
   const db = await getDatabase();
-  await db.runAsync(
-    `DELETE FROM attendance_records WHERE tuition_id = ? AND date = ?`,
-    [tuitionId, dateKey]
+  await runWrite(() =>
+    db.runAsync(`DELETE FROM attendance_records WHERE tuition_id = ? AND date = ?`, [
+      tuitionId,
+      dateKey,
+    ])
+  );
+}
+
+/**
+ * Puts a record back exactly as it was, including its original cycle.
+ * Used by undo: re-marking would move a past-cycle class into the current one.
+ */
+export async function restoreAttendance(record: AttendanceRecord): Promise<void> {
+  const db = await getDatabase();
+  await runWrite(() =>
+    db.runAsync(
+      `INSERT INTO attendance_records (
+        tuition_id, cycle_number, date, status, completed_at, source
+      ) VALUES (?, ?, ?, ?, ?, ?)
+      ON CONFLICT(tuition_id, date) DO UPDATE SET
+        cycle_number = excluded.cycle_number,
+        status = excluded.status,
+        completed_at = excluded.completed_at,
+        source = excluded.source`,
+      [
+        record.tuitionId,
+        record.cycleNumber,
+        record.date,
+        record.status,
+        record.completedAt,
+        record.source,
+      ]
+    )
   );
 }

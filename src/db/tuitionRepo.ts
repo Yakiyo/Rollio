@@ -9,7 +9,7 @@ import type {
   TuitionSchedule,
   Weekday,
 } from '@/types/models';
-import { getDatabase } from './database';
+import { getDatabase, runInTransaction, runWrite } from './database';
 
 interface TuitionRow {
   id: string;
@@ -147,7 +147,7 @@ export async function createTuition(draft: TuitionDraft): Promise<Tuition> {
   const normalizedSchedules = normalizeSchedules(draft);
   const uniformEndTime = draft.scheduleMode === 'uniform' ? draft.uniformEndTime : null;
 
-  await db.withExclusiveTransactionAsync(async (txn) => {
+  await runInTransaction(db, async (txn) => {
     await txn.runAsync(
       `INSERT INTO tuitions (
         id, name, color, target_classes, current_cycle,
@@ -191,7 +191,7 @@ export async function updateTuition(id: string, draft: TuitionDraft): Promise<Tu
   const normalizedSchedules = normalizeSchedules(draft);
   const uniformEndTime = draft.scheduleMode === 'uniform' ? draft.uniformEndTime : null;
 
-  await db.withExclusiveTransactionAsync(async (txn) => {
+  await runInTransaction(db, async (txn) => {
     await txn.runAsync(
       `UPDATE tuitions
        SET name = ?, color = ?, target_classes = ?, schedule_mode = ?,
@@ -224,21 +224,24 @@ export async function updateTuition(id: string, draft: TuitionDraft): Promise<Tu
 
 export async function deleteTuition(id: string): Promise<void> {
   const db = await getDatabase();
-  await db.runAsync(`DELETE FROM tuitions WHERE id = ?`, [id]);
+  await runWrite(() => db.runAsync(`DELETE FROM tuitions WHERE id = ?`, [id]));
 }
 
 /**
  * Advances a tuition's active cycle by 1 inside a single transaction.
  * When `carryOverOverflow` is true, the newest overflow attended records
  * (beyond `targetClasses`) are reassigned from the old cycle to the new cycle.
+ * Pass `expectedCycle` (the cycle the user is closing) so that a repeated tap
+ * cannot skip a cycle.
  */
 export async function startNextCycle(
   tuitionId: string,
-  carryOverOverflow: boolean
+  carryOverOverflow: boolean,
+  expectedCycle?: number
 ): Promise<Tuition> {
   const db = await getDatabase();
 
-  await db.withExclusiveTransactionAsync(async (txn) => {
+  await runInTransaction(db, async (txn) => {
     const tuitionRow = await txn.getFirstAsync<TuitionRow>(
       `SELECT id, name, color, target_classes, current_cycle, schedule_mode,
               uniform_end_time, reminder_enabled, created_at
@@ -252,6 +255,9 @@ export async function startNextCycle(
     }
 
     const oldCycle = tuitionRow.current_cycle;
+    if (expectedCycle !== undefined && oldCycle !== expectedCycle) {
+      return;
+    }
     const nextCycle = oldCycle + 1;
 
     if (carryOverOverflow) {

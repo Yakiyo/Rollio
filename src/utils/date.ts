@@ -106,6 +106,33 @@ export function formatTimestampTime12h(isoTimestamp: string): string {
   return formatTime12h(`${hours}:${minutes}`);
 }
 
+/**
+ * Completion time to store for a class marked now: the current instant when the
+ * class is today, or null when backfilling, since the real time is unknown.
+ */
+export function completionTimestampFor(dateKey: string, now: Date = new Date()): string | null {
+  return dateKey === toLocalDateKey(now) ? now.toISOString() : null;
+}
+
+const MONTHS = [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
+] as const;
+
+export function getMonthLabel(monthIndex: number, short = false): string {
+  return short ? MONTHS[monthIndex].slice(0, 3) : MONTHS[monthIndex];
+}
+
 export function getWeekdayLabel(day: Weekday, short = true): string {
   return short ? SHORT_WEEKDAYS[day] : LONG_WEEKDAYS[day];
 }
@@ -141,4 +168,10 @@ export function getMonthGrid(year: number, monthIndex: number): CalendarGridCell
   }
 
   return cells;
+}
+
+/** Formats a date key for headings, e.g. "Mon, 14 December". */
+export function formatDayLabel(dateKey: string): string {
+  const date = parseLocalDateKey(dateKey);
+  return `${getWeekdayLabel(date.getDay() as Weekday)}, ${date.getDate()} ${getMonthLabel(date.getMonth())}`;
 }

@@ -1,15 +1,18 @@
 import { useColorScheme } from 'react-native';
 
-export const TUITION_ACCENT_COLORS = [
-  '#2563EB', // Cobalt
-  '#059669', // Emerald
-  '#7C3AED', // Violet
-  '#D97706', // Amber
-  '#E11D48', // Rose
-  '#0D9488', // Teal
-  '#4F46E5', // Indigo
-  '#475569', // Slate
+/** Every accent carries white text at 4.5:1 or better. */
+export const TUITION_ACCENTS = [
+  { name: 'Pine', value: '#1D6B4F' },
+  { name: 'Blue', value: '#2B5BA8' },
+  { name: 'Plum', value: '#7A3E8E' },
+  { name: 'Brick', value: '#B0412E' },
+  { name: 'Ochre', value: '#8A6100' },
+  { name: 'Teal', value: '#0F6E78' },
+  { name: 'Rose', value: '#B0326A' },
+  { name: 'Graphite', value: '#4A5560' },
 ] as const;
+
+export const ON_ACCENT = '#FFFFFF';
 
 export interface ThemeColors {
   background: string;
@@ -21,51 +24,51 @@ export interface ThemeColors {
   textMuted: string;
   primary: string;
   onPrimary: string;
-  success: string;
-  successBg: string;
-  warning: string;
-  warningBg: string;
+  /** Marigold: reserved for a finished cycle that is ready to be paid. */
+  due: string;
+  onDue: string;
   danger: string;
+  onDanger: string;
   dangerBg: string;
+  scrim: string;
 }
 
 export const LIGHT_COLORS: ThemeColors = {
-  background: '#F8FAFC',
+  background: '#EDF1EC',
   surface: '#FFFFFF',
-  surfaceAlt: '#F1F5F9',
-  border: '#E2E8F0',
-  textPrimary: '#0F172A',
-  textSecondary: '#475569',
-  textMuted: '#94A3B8',
-  primary: '#2563EB',
+  surfaceAlt: '#E3EAE2',
+  border: '#D0DACF',
+  textPrimary: '#14231C',
+  textSecondary: '#4C5D54',
+  textMuted: '#63736A',
+  primary: '#1D5B44',
   onPrimary: '#FFFFFF',
-  success: '#059669',
-  successBg: '#D1FAE5',
-  warning: '#D97706',
-  warningBg: '#FEF3C7',
-  danger: '#DC2626',
-  dangerBg: '#FEE2E2',
+  due: '#F5BE3B',
+  onDue: '#2B1F00',
+  danger: '#B3372A',
+  onDanger: '#FFFFFF',
+  dangerBg: '#F9E2DD',
+  scrim: 'rgba(12, 22, 17, 0.5)',
 };
 
 export const DARK_COLORS: ThemeColors = {
-  background: '#0B1120',
-  surface: '#111827',
-  surfaceAlt: '#1E293B',
-  border: '#1F2937',
-  textPrimary: '#F8FAFC',
-  textSecondary: '#CBD5E1',
-  textMuted: '#64748B',
-  primary: '#3B82F6',
-  onPrimary: '#FFFFFF',
-  success: '#34D399',
-  successBg: '#064E3B',
-  warning: '#FBBF24',
-  warningBg: '#451A03',
-  danger: '#F87171',
-  dangerBg: '#450A0A',
+  background: '#0E1512',
+  surface: '#18221D',
+  surfaceAlt: '#26342D',
+  border: '#33433B',
+  textPrimary: '#EAF1EC',
+  textSecondary: '#AEBDB4',
+  textMuted: '#8B9C92',
+  primary: '#86CFAD',
+  onPrimary: '#0B2318',
+  due: '#F5BE3B',
+  onDue: '#2B1F00',
+  danger: '#F39A8C',
+  onDanger: '#35100A',
+  dangerBg: '#47231D',
+  scrim: 'rgba(0, 0, 0, 0.65)',
 };
 
 export function useThemeColors(): ThemeColors {
-  const scheme = useColorScheme();
-  return scheme === 'dark' ? DARK_COLORS : LIGHT_COLORS;
+  return useColorScheme() === 'dark' ? DARK_COLORS : LIGHT_COLORS;
 }

@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, jest, test } from '@jest/globa
 import type { DatabaseConnection } from '@/db/database';
 import { migrateDatabase, setDatabaseForTesting } from '@/db/database';
 import { getAttendanceForDate } from '@/db/attendanceRepo';
-import { createTuition, deleteTuition } from '@/db/tuitionRepo';
+import { setAttendance, undoAttendance } from '@/services/attendanceService';
+import { createTuition, deleteTuition, startNextCycle } from '@/db/tuitionRepo';
 import {
   ACTION_MARK_ATTENDED,
   ACTION_MARK_MISSED,
@@ -115,6 +116,16 @@ function createInMemoryConnection(): { db: NodeSqliteDatabase; conn: DatabaseCon
     },
     async getAllAsync<T>(source: string, ...args: unknown[]): Promise<T[]> {
       return db.prepare(source).all(...(toParams(args) as never[])) as T[];
+    },
+    async withTransactionAsync(task) {
+      db.exec('BEGIN');
+      try {
+        await task();
+        db.exec('COMMIT');
+      } catch (error) {
+        db.exec('ROLLBACK');
+        throw error;
+      }
     },
     async withExclusiveTransactionAsync(task) {
       db.exec('BEGIN IMMEDIATE');
@@ -340,7 +351,7 @@ describe('notificationService & backgroundTask', () => {
     const saved = await getAttendanceForDate(tuition.id, '2026-12-14');
     expect(saved?.status).toBe('attended');
     expect(saved?.source).toBe('notification');
-    expect(saved?.completedAt).not.toBeNull();
+    expect(saved?.completedAt).toBeNull(); // Answered on a later day, so the class time is unknown.
 
     const missedResult = await handleNotificationActionResponse(
       makeResponse(ACTION_MARK_MISSED, tuition.id, 'Chemistry', '2026-12-15', '16:00')
@@ -409,5 +420,94 @@ describe('notificationService & backgroundTask', () => {
     const record = await getAttendanceForDate(tuition.id, '2026-12-14');
     expect(record?.status).toBe('attended');
     expect(record?.source).toBe('notification');
+  });
+  test('reconcile reschedules a reminder whose tuition was renamed', async () => {
+    const tuition = await createTuition({
+      name: 'New name',
+      color: '#2563EB',
+      targetClasses: 4,
+      scheduleMode: 'uniform',
+      uniformEndTime: '18:00',
+      reminderEnabled: true,
+      schedules: [{ dayOfWeek: 1, endTime: '18:00' }],
+    });
+    const identifier = `tuition:${tuition.id}:2026-12-14`;
+    mockGetAllScheduledNotificationsAsync.mockResolvedValue([
+      {
+        identifier,
+        content: {
+          data: {
+            tuitionId: tuition.id,
+            tuitionName: 'Old name',
+            date: '2026-12-14',
+            scheduledEndTime: '18:00',
+          },
+        },
+        trigger: { type: 'date', value: new Date(2026, 11, 14, 18).getTime() },
+      },
+    ]);
+
+    await reconcileScheduledNotifications(new Date(2026, 11, 14, 10));
+
+    expect(mockCancelScheduledNotificationAsync).toHaveBeenCalledWith(identifier);
+    expect(mockScheduleNotificationAsync).toHaveBeenCalledWith(
+      expect.objectContaining({
+        identifier,
+        content: expect.objectContaining({ title: 'New name — Class ended' }),
+      })
+    );
+  });
+
+  test('an action on a deleted tuition is dismissed instead of throwing', async () => {
+    const result = await handleNotificationActionResponse(
+      makeResponse(ACTION_MARK_ATTENDED, 'deleted', 'Gone', '2026-12-14', '16:00')
+    );
+    expect(result.handled).toBe(false);
+    expect(mockDismissNotificationAsync).toHaveBeenCalledWith('tuition:deleted:2026-12-14');
+  });
+
+  test('an action still counts as handled when the reminder queue fails', async () => {
+    const tuition = await createTuition({
+      name: 'Math',
+      color: '#2563EB',
+      targetClasses: 4,
+      scheduleMode: 'uniform',
+      uniformEndTime: '18:00',
+      reminderEnabled: true,
+      schedules: [{ dayOfWeek: 1, endTime: '18:00' }],
+    });
+    mockGetAllScheduledNotificationsAsync.mockRejectedValue(new Error('unavailable'));
+    const result = await handleNotificationActionResponse(
+      makeResponse(ACTION_MARK_ATTENDED, tuition.id, 'Math', '2026-12-14', '18:00')
+    );
+    expect(result.handled).toBe(true);
+  });
+
+  test('undoing a cleared past-cycle class puts it back in its original cycle', async () => {
+    const tuition = await createTuition({
+      name: 'Math',
+      color: '#2563EB',
+      targetClasses: 1,
+      scheduleMode: 'uniform',
+      uniformEndTime: '18:00',
+      reminderEnabled: true,
+      schedules: [{ dayOfWeek: 1, endTime: '18:00' }],
+    });
+    await setAttendance(tuition.id, '2026-12-07', 'attended', 'calendar');
+    const before = await getAttendanceForDate(tuition.id, '2026-12-07');
+    expect(before?.completedAt).toBeNull(); // Backfilled, so the real time is unknown.
+    await startNextCycle(tuition.id, false);
+
+    const cleared = await setAttendance(tuition.id, '2026-12-07', null, 'calendar');
+    expect(await getAttendanceForDate(tuition.id, '2026-12-07')).toBeNull();
+    await undoAttendance(cleared);
+    expect(await getAttendanceForDate(tuition.id, '2026-12-07')).toMatchObject({
+      cycleNumber: 1,
+      status: 'attended',
+    });
+
+    const marked = await setAttendance(tuition.id, '2026-12-14', 'missed', 'calendar');
+    await undoAttendance(marked);
+    expect(await getAttendanceForDate(tuition.id, '2026-12-14')).toBeNull();
   });
 });

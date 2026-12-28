@@ -1,5 +1,6 @@
 import { describe, expect, test } from '@jest/globals';
 import {
+  completionTimestampFor,
   addDays,
   combineLocalDateAndTime,
   formatTime12h,
@@ -99,5 +100,11 @@ describe('date utilities', () => {
     const may2026 = getMonthGrid(2026, 4);
     expect(may2026).toHaveLength(42);
     expect(may2026.filter((c) => c.inMonth)).toHaveLength(31);
+  });
+
+  test('completionTimestampFor records a time only for classes marked the same day', () => {
+    const now = new Date(2026, 11, 14, 17, 32);
+    expect(completionTimestampFor('2026-12-14', now)).toBe(now.toISOString());
+    expect(completionTimestampFor('2026-12-13', now)).toBeNull();
   });
 });

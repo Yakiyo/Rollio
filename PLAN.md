@@ -94,7 +94,7 @@ erDiagram
 
 ## Planned Directory Structure (`src/`)
 
-Expo Router is configured with `src/app/` as the routes root (`@/*` maps to `./src/*`).
+Expo Router is configured with `src/app/` as the routes root (`@/*` maps to `./src/*`). The app entry is `index.ts`, which registers the headless notification task before loading the router; route files load lazily, so the task cannot be registered from `_layout.tsx`.
 
 ```text
 src/
@@ -105,9 +105,16 @@ src/
 │       ├── [id].tsx                # Tuition detail, cycle progress, interactive calendar, day action bar
 │       └── form.tsx                # Add / Edit tuition modal (name, color, weekly schedule, target, reminders)
 ├── components/
-│   ├── TuitionCard.tsx             # Card with progress bar, today status pill, one-tap Done Today
-│   ├── AttendanceCalendar.tsx      # Custom monthly grid + inline Attended/Missed/Clear action bar
-│   └── WeekdaySchedulePicker.tsx   # 7-day toggle strip + uniform/custom time picker
+│   ├── RegisterCard.tsx            # Current cycle as date-stamped slots + compact slot strip
+│   ├── TuitionViews.tsx            # Home: card for today's unmarked classes, compact row for the rest
+│   ├── AttendanceCalendar.tsx      # Selected-day actions (Attended/Missed/Clear) + monthly grid
+│   ├── ScheduleEditor.tsx          # 7-day toggles + shared or per-day end times
+│   ├── TimeField.tsx               # Native time picker (HTML time input on web)
+│   ├── Sheet.tsx, UndoBar.tsx      # Confirmation sheet, undo notice
+│   └── Button.tsx, IconButton.tsx, Icon.tsx
+├── hooks/                          # useTodayKey (midnight-safe), useUndoableAttendance
+├── services/
+│   └── attendanceService.ts        # Mark/clear/undo a day and keep reminders in sync
 ├── db/
 │   ├── database.ts                 # Singleton expo-sqlite setup & schema migrations (safe for headless task)
 │   ├── tuitionRepo.ts              # Tuition CRUD + startNextCycle (with optional overflow carryover)
@@ -119,7 +126,8 @@ src/
 │   ├── notificationService.ts      # Permission/channel/category setup, reconcile scheduler, action handler
 │   └── backgroundTask.ts           # Top-level TaskManager.defineTask + Notifications.registerTaskAsync
 ├── theme/
-│   └── colors.ts                   # Light/dark tokens & 8 curated tuition accent colors
+│   ├── colors.ts                   # Light/dark tokens & 8 tuition accent colors
+│   └── layout.ts                   # Type scale, spacing, shared layout
 ├── types/
 │   └── models.ts                   # Core TypeScript types & form drafts
 ├── utils/

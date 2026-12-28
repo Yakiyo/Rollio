@@ -24,6 +24,7 @@ Follow these rules when working on `src/notifications/` or notification triggers
 - Compute upcoming unmarked occurrences for the next **14 days** across all tuitions with `reminder_enabled = 1`, skipping any date already present in `attendance_records` and any time already in the past.
 - Sort chronologically and cap at **56** scheduled notifications.
 - Reconcile the queue on: app startup, `AppState` foreground resume, tuition create/edit/delete, and attendance changes.
+- On-time delivery needs `SCHEDULE_EXACT_ALARM`, which the user turns on in Android settings (`OnTimeNotice`). Without it Android may hold reminders for up to an hour. Set the whole queue again when that permission changes and on the first sync of each process: alarms keep their original timing, and revoking the permission deletes them while expo still lists them.
 - Whenever a user marks a date (`attended` or `missed`), immediately cancel `tuition:${tuitionId}:${date}` and dismiss any delivered notification for that occurrence.
 
 ## Android Background Task Rules
@@ -36,5 +37,5 @@ Follow these rules when working on `src/notifications/` or notification triggers
 ## Validation
 
 - Run `npm run typecheck`.
-- Run `npx expo config --type public` and verify `expo-notifications` plugin and `POST_NOTIFICATIONS` / `RECEIVE_BOOT_COMPLETED` permissions are present.
+- Run `npx expo config --type public` and verify `expo-notifications` plugin and `POST_NOTIFICATIONS` / `RECEIVE_BOOT_COMPLETED` / `SCHEDULE_EXACT_ALARM` permissions are present.
 - Run `npm test` to verify `computeNotificationPlan()` filtering, ordering, and 56-item cap.

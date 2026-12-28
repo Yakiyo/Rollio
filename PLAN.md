@@ -148,7 +148,9 @@ src/
 - [x] **Phase 4 — UI & Screens**: Implement `src/theme/colors.ts`, `TuitionCard`, `WeekdaySchedulePicker`, `AttendanceCalendar`, `src/app/_layout.tsx`, `src/app/index.tsx`, `src/app/tuition/form.tsx`, and `src/app/tuition/[id].tsx`.
 - [ ] **Phase 5 — Verification**: Run `npx tsc --noEmit`, unit tests, and manual verification on an Android device/emulator (including actionable notifications in a Development Build).
   - Done: typecheck, lint, unit tests, Android JS bundle, manifest permissions, main flows in a browser.
-  - Remaining: every flow under "Manual Android Flows" on a device or emulator, especially Attended / Missed with the app fully closed, then Validator review.
+  - Done on a Galaxy A24 (Android 17, development build, 2026-12-28): all "Manual Android Flows", with Attended / Missed pressed while the app process was stopped. Overflow was checked at `4 / 3` with carry-over, not `17 / 16`.
+  - On-time reminders: Android may hold reminders for up to 1 hour unless the user allows "Alarms & reminders" (`SCHEDULE_EXACT_ALARM`), offered on the add/edit screen. Once allowed on the A24, all queued reminders became exact and a test one arrived about 1 second after class end with the app closed.
+  - Remaining: Validator review. Not tested on a device: reminders after a phone reboot, turning the alarm permission off again, and a standalone (release) build.
 
 ---
 

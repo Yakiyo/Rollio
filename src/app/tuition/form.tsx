@@ -5,6 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Button } from '@/components/Button';
 import { Icon } from '@/components/Icon';
 import { IconButton } from '@/components/IconButton';
+import { OnTimeNotice } from '@/components/OnTimeNotice';
 import { ScheduleEditor } from '@/components/ScheduleEditor';
 import { createTuition, getTuitionById, updateTuition } from '@/db/tuitionRepo';
 import { computeDefaultTarget, DEFAULT_WEEKS_PER_CYCLE } from '@/domain/cycleLogic';
@@ -226,20 +227,23 @@ export default function TuitionFormScreen() {
               ))}
           </Field>
 
-          <View style={[styles.field, styles.reminder, { backgroundColor: colors.surface }]}>
-            <View style={styles.grow}>
-              <Text style={[type.heading, { color: colors.textPrimary }]}>Remind me</Text>
-              <Text style={[type.small, { color: colors.textSecondary }]}>
-                Asks if the class happened when it ends
-              </Text>
+          <View style={[styles.field, { backgroundColor: colors.surface }]}>
+            <View style={styles.reminder}>
+              <View style={styles.grow}>
+                <Text style={[type.heading, { color: colors.textPrimary }]}>Remind me</Text>
+                <Text style={[type.small, { color: colors.textSecondary }]}>
+                  Asks if the class happened when it ends
+                </Text>
+              </View>
+              <Switch
+                value={draft.reminderEnabled}
+                onValueChange={(reminderEnabled) => update({ reminderEnabled })}
+                accessibilityLabel="Remind me"
+                trackColor={{ false: colors.border, true: draft.color }}
+                thumbColor="#FFFFFF"
+              />
             </View>
-            <Switch
-              value={draft.reminderEnabled}
-              onValueChange={(reminderEnabled) => update({ reminderEnabled })}
-              accessibilityLabel="Remind me"
-              trackColor={{ false: colors.border, true: draft.color }}
-              thumbColor="#FFFFFF"
-            />
+            {draft.reminderEnabled && <OnTimeNotice />}
           </View>
         </ScrollView>
       )}
@@ -327,6 +331,6 @@ const styles = StyleSheet.create({
     fontVariant: ['tabular-nums'],
   },
   centered: { textAlign: 'center' },
-  reminder: { flexDirection: 'row', alignItems: 'center' },
+  reminder: { flexDirection: 'row', alignItems: 'center', gap: 14 },
   footer: { paddingHorizontal: GUTTER, paddingTop: 12, gap: 8 },
 });

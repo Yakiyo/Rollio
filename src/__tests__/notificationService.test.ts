@@ -62,6 +62,8 @@ const mockRequestPermissionsAsync = jest.fn<() => Promise<{ granted: boolean }>>
   granted: true,
 }));
 
+const mockGetExactAlarmPermissionsAsync = jest.fn<() => Promise<{ granted: boolean }>>();
+
 const registeredTasks = new Map<string, (body: { data?: unknown; error?: unknown }) => Promise<void>>();
 
 jest.mock('react-native', () => ({
@@ -87,6 +89,7 @@ jest.mock('expo-notifications', () => ({
   registerTaskAsync: (...args: unknown[]) => mockRegisterTaskAsync(...args),
   getPermissionsAsync: () => mockGetPermissionsAsync(),
   requestPermissionsAsync: () => mockRequestPermissionsAsync(),
+  getExactAlarmPermissionsAsync: () => mockGetExactAlarmPermissionsAsync(),
 }));
 
 jest.mock('expo-task-manager', () => ({
@@ -146,14 +149,18 @@ describe('notificationService & backgroundTask', () => {
   let rawDb: NodeSqliteDatabase;
 
   beforeEach(async () => {
-    jest.clearAllMocks();
     mockGetAllScheduledNotificationsAsync.mockResolvedValue([]);
     mockGetPresentedNotificationsAsync.mockResolvedValue([]);
+    mockGetExactAlarmPermissionsAsync.mockResolvedValue({ granted: false });
 
     const setup = createInMemoryConnection();
     rawDb = setup.db;
     await migrateDatabase(setup.conn);
     setDatabaseForTesting(setup.conn);
+
+    // The first sync of a process sets every alarm again; tests start after it.
+    await reconcileScheduledNotifications();
+    jest.clearAllMocks();
   });
 
   afterEach(() => {
@@ -168,10 +175,11 @@ describe('notificationService & backgroundTask', () => {
       ANDROID_CHANNEL_ID,
       expect.objectContaining({
         importance: 4,
-        sound: 'default',
         enableVibrate: true,
       })
     );
+    // Android treats any channel sound name, even 'default', as a bundled file.
+    expect(mockSetNotificationChannelAsync.mock.calls[0][1]).not.toHaveProperty('sound');
 
     expect(mockSetNotificationCategoryAsync).toHaveBeenCalledWith(NOTIFICATION_CATEGORY_ID, [
       {
@@ -257,6 +265,66 @@ describe('notificationService & backgroundTask', () => {
     expect(mockCancelScheduledNotificationAsync).toHaveBeenCalledWith(
       `tuition:${tuition.id}:2026-12-21`
     );
+  });
+
+  test('reminders are set again when the on-time permission changes, and only then', async () => {
+    const tuition = await createTuition({
+      name: 'Physics',
+      color: '#2563EB',
+      targetClasses: 8,
+      scheduleMode: 'uniform',
+      uniformEndTime: '18:00',
+      reminderEnabled: true,
+      schedules: [{ dayOfWeek: 1, endTime: '18:00' }],
+    });
+    const now = new Date(2026, 11, 14, 10);
+    mockGetAllScheduledNotificationsAsync.mockResolvedValue(
+      [14, 21].map((day) => ({
+        identifier: `tuition:${tuition.id}:2026-12-${day}`,
+        trigger: { type: 'date', value: new Date(2026, 11, day, 18).getTime() },
+      }))
+    );
+
+    await reconcileScheduledNotifications(now);
+    expect(mockScheduleNotificationAsync).not.toHaveBeenCalled();
+
+    // Granted: alarms set earlier keep their loose timing unless set again.
+    mockGetExactAlarmPermissionsAsync.mockResolvedValue({ granted: true });
+    await reconcileScheduledNotifications(now);
+    expect(mockScheduleNotificationAsync).toHaveBeenCalledTimes(2);
+    await reconcileScheduledNotifications(now);
+    expect(mockScheduleNotificationAsync).toHaveBeenCalledTimes(2);
+
+    // Revoked: Android drops the alarms while expo still lists them.
+    mockGetExactAlarmPermissionsAsync.mockResolvedValue({ granted: false });
+    await reconcileScheduledNotifications(now);
+    expect(mockScheduleNotificationAsync).toHaveBeenCalledTimes(4);
+  });
+
+  test('a failed sync sets every reminder again on the next one', async () => {
+    const tuition = await createTuition({
+      name: 'Physics',
+      color: '#2563EB',
+      targetClasses: 8,
+      scheduleMode: 'uniform',
+      uniformEndTime: '18:00',
+      reminderEnabled: true,
+      schedules: [{ dayOfWeek: 1, endTime: '18:00' }],
+    });
+    const now = new Date(2026, 11, 14, 10);
+    mockGetAllScheduledNotificationsAsync.mockResolvedValue(
+      [14, 21].map((day) => ({
+        identifier: `tuition:${tuition.id}:2026-12-${day}`,
+        trigger: { type: 'date', value: new Date(2026, 11, day, 18).getTime() },
+      }))
+    );
+    mockGetExactAlarmPermissionsAsync.mockResolvedValue({ granted: true });
+    mockScheduleNotificationAsync.mockRejectedValueOnce(new Error('unavailable'));
+
+    await expect(reconcileScheduledNotifications(now)).rejects.toThrow('unavailable');
+    mockScheduleNotificationAsync.mockClear();
+    await reconcileScheduledNotifications(now);
+    expect(mockScheduleNotificationAsync).toHaveBeenCalledTimes(2);
   });
 
   test('cancelOccurrenceNotification cancels scheduled and dismisses presented notification', async () => {

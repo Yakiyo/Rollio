@@ -18,6 +18,12 @@ import {
 let reconcileInFlight: Promise<void> | null = null;
 
 /**
+ * Whether exact alarms were allowed when the queue was last fully synced, or
+ * null if this process has not synced yet.
+ */
+let onTimeAtLastSync: boolean | null = null;
+
+/**
  * Configures foreground notification presentation behavior.
  */
 export function configureForegroundNotificationHandler(): void {
@@ -44,7 +50,7 @@ export async function setupNotificationChannelAndCategory(): Promise<void> {
     await Notifications.setNotificationChannelAsync(ANDROID_CHANNEL_ID, {
       name: 'Class Reminders',
       importance: AndroidImportance.HIGH,
-      sound: 'default',
+      // No `sound`: omitting it uses the system sound; 'default' is looked up as a custom file.
       vibrationPattern: [0, 250, 250, 250],
       enableVibrate: true,
     });
@@ -77,6 +83,27 @@ export async function ensureNotificationPermissions(): Promise<boolean> {
   }
   const requested = await Notifications.requestPermissionsAsync();
   return requested.granted;
+}
+
+/**
+ * Whether Android will deliver reminders at the class end time. Without the
+ * "Alarms & reminders" permission it may hold them for up to an hour.
+ */
+export async function canRemindOnTime(): Promise<boolean> {
+  if (Platform.OS !== 'android') {
+    return true;
+  }
+  return (await Notifications.getExactAlarmPermissionsAsync()).granted;
+}
+
+/**
+ * Opens Android's "Alarms & reminders" setting. Returning to the app triggers a
+ * sync, which sets the existing reminders again with exact timing.
+ */
+export async function requestOnTimeReminders(): Promise<void> {
+  if (Platform.OS === 'android') {
+    await Notifications.requestExactAlarmPermissionsAsync();
+  }
 }
 
 /**
@@ -177,11 +204,18 @@ export async function cancelOccurrenceNotification(
 }
 
 async function runReconciliation(now: Date): Promise<void> {
-  const [tuitions, attendanceRecords, existingScheduled] = await Promise.all([
+  const [tuitions, attendanceRecords, existingScheduled, onTime] = await Promise.all([
     listTuitions(),
     listAllAttendance(),
     Notifications.getAllScheduledNotificationsAsync(),
+    canRemindOnTime(),
   ]);
+
+  // Alarms keep the timing they were set with, and Android deletes exact ones
+  // (and stops the app) when the permission is revoked, while expo still lists
+  // them. So set everything again after a change and once per process.
+  const resetAll = onTimeAtLastSync !== onTime;
+  onTimeAtLastSync = null;
 
   const plan = computeNotificationPlan({
     tuitions,
@@ -219,7 +253,8 @@ async function runReconciliation(now: Date): Promise<void> {
   }
 
   for (const item of plan) {
-    if (alreadyScheduledValid.has(item.identifier)) {
+    // Scheduling an existing identifier replaces its alarm.
+    if (!resetAll && alreadyScheduledValid.has(item.identifier)) {
       continue;
     }
 
@@ -244,6 +279,8 @@ async function runReconciliation(now: Date): Promise<void> {
       },
     });
   }
+
+  onTimeAtLastSync = onTime;
 }
 
 /**
